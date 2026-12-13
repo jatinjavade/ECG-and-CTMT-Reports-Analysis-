@@ -1,0 +1,11 @@
+PyMuPDF
+opencv-python-headless
+numpy<2.0
+paddlepaddle==2.6.2
+paddleocr>=2.8.1
+rapidfuzz
+scipy
+ultralytics
+timm
+wfdb
+streamlit

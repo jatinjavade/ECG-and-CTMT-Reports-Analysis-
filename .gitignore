@@ -1,0 +1,27 @@
+# Python & Virtual Environment
+ecg_env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Next.js / Node.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Data, Outputs & Training Runs
+data/
+outputs/
+runs/
+temp_clean.png
+debug_*.png
+
+# Large Model Weights (>100MB GitHub limit)
+*.pt
+models/yolo_ecg_leads/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
