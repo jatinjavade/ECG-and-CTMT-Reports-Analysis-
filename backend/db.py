@@ -134,3 +134,12 @@ def get_report_by_filename(report_filename: str) -> Optional[dict]:
     if not row:
         return None
     return json.loads(row["report_json"])
+
+
+def delete_report_by_filename(report_filename: str) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM reports WHERE report_filename = ?",
+            (report_filename,),
+        )
+        return cur.rowcount > 0

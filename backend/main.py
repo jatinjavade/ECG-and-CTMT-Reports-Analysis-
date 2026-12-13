@@ -18,7 +18,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.db import get_report_by_filename, init_db, list_reports, save_report
+from backend.db import delete_report_by_filename, get_report_by_filename, init_db, list_reports, save_report
 from src.stage1_ingest_filter import is_blank_page, is_ecg_page
 from src.stage2_preprocess import auto_rotate_upright
 from src.stage3_lead_cropper import crop_and_assemble_grid
@@ -61,7 +61,7 @@ init_db()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -130,6 +130,20 @@ def get_history_report(filename: str):
         raise HTTPException(status_code=404, detail="Report not found")
     with open(target, "r", encoding="utf-8") as f:
         return _normalize_report_urls(json.load(f))
+
+
+@app.delete("/api/history/{filename}")
+def delete_history_report(filename: str):
+    safe_name = Path(filename).name
+    deleted_db = delete_report_by_filename(safe_name)
+    target = OUTPUT_DIR / safe_name
+    deleted_file = False
+    if target.exists() and safe_name.endswith("_results.json"):
+        target.unlink()
+        deleted_file = True
+    if not deleted_db and not deleted_file:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"status": "deleted", "filename": safe_name}
 
 
 @app.post("/api/analyze")
