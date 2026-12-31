@@ -1,6 +1,7 @@
 import re
 import cv2
 import numpy as np
+from src.row_reader import find_rotation, read_measurements
 from src.ocr_helper import extract_ocr_results
 
 
@@ -181,8 +182,16 @@ def parse_ecg_telemetry(upright_img_path, lead_boxes=None):
             cv2.rectangle(img, (int(x1), int(y1)), (int(x2), int(y2)), (255, 255, 255), -1)
 
     tokens = []
-    for view_img in _generate_ocr_views(img):
-        for tc in _collect_spatial_tokens(view_img):
+    views = [_collect_spatial_tokens(v) for v in _generate_ocr_views(img)]
+    if all(v is None for v in read_measurements(views)[0].values()):
+        code = find_rotation(img, _collect_spatial_tokens)
+        if code is not None:
+            applied_rotation = {cv2.ROTATE_90_CLOCKWISE: 90, cv2.ROTATE_180: 180,
+                                cv2.ROTATE_90_COUNTERCLOCKWISE: 270}[code]
+            img = cv2.rotate(img, code)
+            views = [_collect_spatial_tokens(v) for v in _generate_ocr_views(img)]
+    for view in views:
+        for tc in (dict(t) for t in view):
             matched = False
             for to in tokens:
                 if abs(to["cx"] - tc["cx"]) < 24 and abs(to["cy"] - tc["cy"]) < 18:
@@ -223,107 +232,16 @@ def parse_ecg_telemetry(upright_img_path, lead_boxes=None):
     if re.search(r"50\s*mm/s", full_text, re.IGNORECASE) and not re.search(r"25\s*mm/s", full_text, re.IGNORECASE):
         telemetry["paper_speed_mms"] = 50
 
-    # 2. Heart Rate
-    hr_str = _find_spatial_value(tokens, r"(?:Heart\s*Rate|Vent\.?\s*Rate|\bHR\b)", r"\d{2,3}", min_val=25, max_val=250)
-    if not hr_str:
-        m_bpm = re.search(r"\b(\d{2,3})\s*bpm\b", full_text, re.IGNORECASE)
-        if m_bpm and 25 <= int(m_bpm.group(1)) <= 250:
-            hr_str = m_bpm.group(1)
-    if hr_str:
-        telemetry["heart_rate_bpm"] = int(float(hr_str))
+    # 2-5. HR, PR, QRS, QT, QTc: row-based reading with agreement between views
+    values, status = read_measurements(views)
+    for key in ("heart_rate_bpm", "pr_ms", "qrs_ms", "qt_ms", "qtc_ms"):
+        telemetry[key] = values[key]
+    telemetry["field_status"] = status
 
-    # 3. PR Interval (ms)
-    pr_str = _find_spatial_value(tokens, r"(?:\bPR(?:\s*Int(?:erval)?)?\b|\bP-R\b)", r"\d{2,3}", min_val=60, max_val=400)
-    if pr_str:
-        telemetry["pr_ms"] = int(float(pr_str))
-
-    # 4. QRS Duration (ms)
-    qrs_str = _find_spatial_value(tokens, r"(?:\bQRS(?:\s*Dur(?:ation)?|\s*D)?\b)", r"\d{2,3}", min_val=40, max_val=250)
-    if qrs_str:
-        telemetry["qrs_ms"] = int(float(qrs_str))
-
-    # 5. QT / QTc Intervals (ms) — handles inline pairs AND spatial neighbor slash pairs ('360/379')
-    qt_pair = re.search(
-        rf"QT\s*[/\\\-]?\s*QTc(?:\s*\(?Baz\)?|\s*\(?Bz\)?|\s*\(?B\)?|\s*\(?F\)?)?{SEP}(\d{{3}})\s*(?:ms)?{MID_SEP}(\d{{3}})\s*(?:ms)?",
-        full_text,
-        re.IGNORECASE,
-    )
-    if qt_pair:
-        q1, q2 = int(qt_pair.group(1)), int(qt_pair.group(2))
-        if 200 <= q1 <= 650 and 200 <= q2 <= 700:
-            telemetry["qt_ms"] = q1
-            telemetry["qtc_ms"] = q2
-    else:
-        for lbl in tokens:
-            if re.search(r"QT\s*[/\\\-]?\s*QTc", lbl["text"], re.IGNORECASE):
-                for cand in tokens:
-                    m_slash = re.search(r"\b(\d{3})\s*[/\\\-]\s*(\d{3})\b", cand["text"])
-                    if m_slash and abs(cand["cy"] - lbl["cy"]) < 130 and abs(cand["cx"] - lbl["cx"]) < 750:
-                        q1, q2 = int(m_slash.group(1)), int(m_slash.group(2))
-                        if 200 <= q1 <= 650 and 200 <= q2 <= 700:
-                            telemetry["qt_ms"], telemetry["qtc_ms"] = q1, q2
-                            break
-
-    if telemetry["qt_ms"] is None:
-        qt_str = _find_spatial_value(
-            tokens, r"\bQT(?:\s*Int(?:erval)?)?\b(?!\s*[/\\\-]?\s*QTc)", r"\d{3}", min_val=200, max_val=650
-        )
-        if qt_str:
-            telemetry["qt_ms"] = int(float(qt_str))
-    if telemetry["qtc_ms"] is None:
-        qtc_str = _find_spatial_value(
-            tokens, r"\bQTc(?:\s*\(?Baz\)?|\s*\(?Bz\)?|\s*\(?B\)?|\s*\(?F\)?|\s*Int)?\b", r"\d{3}", min_val=200, max_val=700
-        )
-        if qtc_str:
-            telemetry["qtc_ms"] = int(float(qtc_str))
-
-    # 6. P / QRS / T Axes
-    axes_triplet = re.search(
-        rf"(?:P\s*/\s*QRS\s*/\s*T|P-R-T|P-QRS-T)(?:\s*axes|\s*axis)?{SEP}(-?\d{{1,3}}(?:\.\d+)?){MID_SEP}(-?\d{{1,3}}(?:\.\d+)?){MID_SEP}(-?\d{{1,3}}(?:\.\d+)?)",
-        full_text,
-        re.IGNORECASE,
-    )
-    if axes_triplet:
-        telemetry["axes_deg"] = {
-            "P": int(round(float(axes_triplet.group(1)))),
-            "QRS": int(round(float(axes_triplet.group(2)))),
-            "T": int(round(float(axes_triplet.group(3)))),
-        }
-    else:
-        for lbl in tokens:
-            if re.search(r"(?:P\s*/\s*QRS\s*/\s*T|P-R-T|P-QRS-T|Axes)", lbl["text"], re.IGNORECASE):
-                for cand in tokens:
-                    if abs(cand["cy"] - lbl["cy"]) >= 130 or abs(cand["cx"] - lbl["cx"]) >= 750:
-                        continue
-                    m_trip = re.search(r"(-?\d{1,3})\s*[/\\,\s]+\s*(-?\d{1,3})\s*[/\\,\s]+\s*(-?\d{1,3})", cand["text"])
-                    if m_trip:
-                        telemetry["axes_deg"] = {
-                            "P": int(m_trip.group(1)),
-                            "QRS": int(m_trip.group(2)),
-                            "T": int(m_trip.group(3)),
-                        }
-                        break
-                    m_bpl = re.match(r"^(-?\d{1,2})1(-?\d{1,2})[/\\](-?\d{1,3})$", cand["text"].strip())
-                    if m_bpl:
-                        telemetry["axes_deg"] = {
-                            "P": int(m_bpl.group(1)),
-                            "QRS": int(m_bpl.group(2)),
-                            "T": int(m_bpl.group(3)),
-                        }
-                        break
-
-    if telemetry["axes_deg"]["P"] is None:
-        p_ax = _find_spatial_value(tokens, r"\bP\s*Axis\b", r"-?\d{1,3}", min_val=-180, max_val=180)
-        if p_ax:
-            telemetry["axes_deg"]["P"] = int(float(p_ax))
-    if telemetry["axes_deg"]["QRS"] is None:
-        qrs_ax = _find_spatial_value(tokens, r"\bQRS\s*Axis\b", r"-?\d{1,3}", min_val=-180, max_val=180)
-        if qrs_ax:
-            telemetry["axes_deg"]["QRS"] = int(float(qrs_ax))
-    if telemetry["axes_deg"]["T"] is None:
-        t_ax = _find_spatial_value(tokens, r"\bT\s*Axis\b", r"-?\d{1,3}", min_val=-180, max_val=180)
-        if t_ax:
-            telemetry["axes_deg"]["T"] = int(float(t_ax))
+    # 6. P / QRS / T Axes come only from their own rows (row_reader)
+    for axis in ("P", "QRS", "T"):
+        if values[f"axis_{axis}"] is not None:
+            telemetry["axes_deg"][axis] = values[f"axis_{axis}"]
 
     # 7. Voltage Sum RV5 + SV1 (mV)
     volt_str = _find_spatial_value(
