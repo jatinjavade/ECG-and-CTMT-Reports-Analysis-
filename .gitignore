@@ -12,9 +12,20 @@ frontend/out/
 # Data, Outputs & Training Runs
 data/
 outputs/
+models/
 runs/
 temp_clean.png
 debug_*.png
+
+# Secrets, Databases & Binary/Document Artifacts
+.env*
+*.db
+*.pdf
+*.zip
+*.docx
+*.pptx
+*.png
+*.jpg
 
 # Large Model Weights (>100MB GitHub limit)
 *.pt

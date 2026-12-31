@@ -20,7 +20,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from backend.db import delete_report_by_filename, get_report_by_filename, init_db, list_reports, save_report
 from src.stage1_ingest_filter import is_blank_page, is_ecg_page
-from src.stage2_preprocess import auto_rotate_upright
+from src.orient import auto_rotate_upright
 from src.stage3_lead_cropper import crop_and_assemble_grid
 from src.stage4a_signal_model import (
     compute_waveform_metrics,
@@ -173,6 +173,9 @@ async def analyze_ecg(file: UploadFile = File(...)):
 
                 yield _sse("progress", {"stage": 2, "message": f"Page {page_idx + 1}: Auto-rotating upright..."})
                 upright_bgr, rot_angle = auto_rotate_upright(bgr)
+                if rot_angle is None:
+                    yield _sse("progress", {"stage": 2, "message": f"Page {page_idx + 1} skipped — needs manual rotation."})
+                    continue
                 img_h, img_w = upright_bgr.shape[:2]
 
                 with tempfile.TemporaryDirectory() as tmp_dir:
@@ -181,6 +184,9 @@ async def analyze_ecg(file: UploadFile = File(...)):
 
                     yield _sse("progress", {"stage": 3, "message": f"Page {page_idx + 1}: Detecting 12 leads with YOLOv8n..."})
                     canvas_4x3, cropped_leads, raw_boxes = crop_and_assemble_grid(upright_path)
+                    if canvas_4x3 is None:
+                        yield _sse("progress", {"stage": 3, "message": f"Page {page_idx + 1}: lead detection failed"})
+                        continue
 
                     yield _sse("progress", {"stage": 4, "message": f"Page {page_idx + 1}: Running OCR telemetry & 1D signal analysis..."})
                     ocr_data = parse_ecg_telemetry(upright_path, lead_boxes=raw_boxes)

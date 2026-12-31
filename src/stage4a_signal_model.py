@@ -294,6 +294,9 @@ def predict_ecg_class(canvas_4x3_bgr, weights_path=DEFAULT_WEIGHTS_PATH):
     rgb = cv2.cvtColor(canvas_4x3_bgr, cv2.COLOR_BGR2RGB)
     resized = cv2.resize(rgb, (768, 512), interpolation=cv2.INTER_AREA)
     tensor = torch.from_numpy(resized).permute(2, 0, 1).float().div(255.0).unsqueeze(0).to(device)
+    mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+    tensor = (tensor - mean) / std
 
     with torch.no_grad():
         logits = model(tensor)

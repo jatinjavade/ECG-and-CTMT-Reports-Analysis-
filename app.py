@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.stage1_ingest_filter import is_blank_page, is_ecg_page
-from src.stage2_preprocess import auto_rotate_upright
+from src.orient import auto_rotate_upright
 from src.stage3_lead_cropper import crop_and_assemble_grid
 from src.stage4a_signal_model import (
     compute_waveform_metrics,
@@ -64,6 +64,9 @@ if uploaded_pdf is not None:
 
         # Stage 2: Auto-rotate upright while keeping crisp 300 DPI scan quality
         upright_bgr, rot_angle = auto_rotate_upright(bgr)
+        if rot_angle is None:
+            st.warning(f"Page {page_idx + 1} skipped — needs manual rotation.")
+            continue
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             upright_path = os.path.join(tmp_dir, "upright.png")
@@ -71,6 +74,9 @@ if uploaded_pdf is not None:
 
             # Stage 3: Hybrid OCR + YOLOv8n Lead Detection & 4x3 Grid Assembly
             canvas_4x3, cropped_leads, raw_boxes = crop_and_assemble_grid(upright_path)
+            if canvas_4x3 is None:
+                st.warning(f"Page {page_idx + 1}: lead detection failed")
+                continue
 
             # Stage 4B: Printed Header Telemetry OCR
             ocr_data = parse_ecg_telemetry(upright_path, lead_boxes=raw_boxes)

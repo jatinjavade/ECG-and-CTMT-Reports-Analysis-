@@ -1,7 +1,14 @@
+import argparse
 import os
 import cv2
 import numpy as np
 from src.ocr_helper import extract_ocr_results
+
+FORMAT_BOX_DIMS = {
+    "4x3": (0.22, 0.14),
+    "3x4": (0.28, 0.12),
+    "2x6": (0.42, 0.10),
+}
 
 CLASS_MAP = {
     "I": 0, "II": 1, "III": 2,
@@ -25,11 +32,12 @@ LABEL_ALIASES = {
     "V6": "V6", "||V6": "V6"
 }
 
-def auto_generate_yolo_labels(img_dir, label_dir):
+def auto_generate_yolo_labels(img_dir, label_dir, fmt="4x3"):
     os.makedirs(label_dir, exist_ok=True)
-    files = [f for f in sorted(os.listdir(img_dir)) if f.lower().endswith(".png")]
-    print(f"Scanning {len(files)} images in {img_dir}...")
+    files = [f for f in sorted(os.listdir(img_dir)) if f.lower().endswith((".png", ".jpg", ".jpeg"))]
+    print(f"Scanning {len(files)} images in {img_dir} (format={fmt})...")
     labeled_count = 0
+    w_ratio, h_ratio = FORMAT_BOX_DIMS.get(fmt, (0.22, 0.14))
 
     for fname in files:
         img_path = os.path.join(img_dir, fname)
@@ -55,8 +63,8 @@ def auto_generate_yolo_labels(img_dir, label_dir):
             continue
 
         yolo_lines = []
-        box_w = w * 0.22
-        box_h = h * 0.14
+        box_w = w * w_ratio
+        box_h = h * h_ratio
 
         for lead, (ax, ay) in detected_anchors.items():
             cls_id = CLASS_MAP[lead]
@@ -80,5 +88,14 @@ def auto_generate_yolo_labels(img_dir, label_dir):
     print(f"Done! Auto-generated YOLO labels for {labeled_count} images in {label_dir}\n")
 
 if __name__ == "__main__":
-    auto_generate_yolo_labels("data/yolo_dataset/images/train", "data/yolo_dataset/labels/train")
-    auto_generate_yolo_labels("data/yolo_dataset/images/val", "data/yolo_dataset/labels/val")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", default=None, help="Input image folder (e.g. data/ecg_by_format/2x6)")
+    parser.add_argument("--output", default=None, help="Output label folder (defaults to --input)")
+    parser.add_argument("--format", choices=["4x3", "3x4", "2x6"], default="4x3", help="ECG grid format")
+    args = parser.parse_args()
+
+    if args.input:
+        auto_generate_yolo_labels(args.input, args.output or args.input, fmt=args.format)
+    else:
+        auto_generate_yolo_labels("data/yolo_dataset/images/train", "data/yolo_dataset/labels/train", fmt=args.format)
+        auto_generate_yolo_labels("data/yolo_dataset/images/val", "data/yolo_dataset/labels/val", fmt=args.format)
